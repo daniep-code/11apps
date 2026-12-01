@@ -1,0 +1,121 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny for all paths not explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedOwner(userId) {
+      return request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalList(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is list && data[field].size() <= maxLen);
+    }
+
+    function isOptionalMap(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] is map;
+    }
+
+    function isValidIncomesDoc(data) {
+      return data.keys().hasOnly([
+          'jobs',
+          'notes',
+          'monthlyGoals',
+          'city',
+          'allocationsByMonth',
+          'updatedAt',
+          'userId'
+        ])
+        && isOptionalList(data, 'jobs', 5000)
+        && isOptionalList(data, 'notes', 5000)
+        && isOptionalMap(data, 'monthlyGoals')
+        && isOptionalString(data, 'city', 120)
+        && isOptionalMap(data, 'allocationsByMonth')
+        && isOptionalString(data, 'updatedAt', 64)
+        && isOptionalString(data, 'userId', 128);
+    }
+
+    function isValidTranslationProject(data) {
+      return ('id' in data && data.id is string && data.id.size() > 0 && data.id.size() <= 128)
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'description',
+          'dialect',
+          'glossary',
+          'tasks',
+          'taskIds',
+          'storageVersion',
+          'updatedAt'
+        ])
+        && isOptionalString(data, 'name', 200)
+        && isOptionalString(data, 'description', 10000)
+        && isOptionalString(data, 'dialect', 32)
+        && isOptionalList(data, 'glossary', 5000)
+        && isOptionalList(data, 'tasks', 500)
+        && isOptionalList(data, 'taskIds', 1000)
+        && (!('storageVersion' in data) || data.storageVersion is number)
+        && isOptionalString(data, 'updatedAt', 64);
+    }
+
+    function isValidTranslationTask(data) {
+      return ('id' in data && data.id is string && data.id.size() > 0 && data.id.size() <= 128)
+        && ('name' in data && data.name is string && data.name.size() <= 300)
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'customName',
+          'createdAt',
+          'rows',
+          'updatedAt'
+        ])
+        && isOptionalString(data, 'customName', 300)
+        && (!('createdAt' in data) || data.createdAt is number)
+        && isOptionalList(data, 'rows', 5000)
+        && isOptionalString(data, 'updatedAt', 64);
+    }
+
+    match /users/{userId} {
+      allow read: if isVerifiedOwner(userId);
+      allow write: if false;
+
+      match /data/{appId} {
+        allow read: if isVerifiedOwner(userId);
+        allow create, update: if isVerifiedOwner(userId)
+          && appId == 'incomes'
+          && isValidIncomesDoc(request.resource.data);
+        allow delete: if isVerifiedOwner(userId) && appId == 'incomes';
+      }
+
+      match /translations/{projectId} {
+        allow read: if isVerifiedOwner(userId);
+        allow create, update: if isVerifiedOwner(userId)
+          && projectId.size() <= 128
+          && isValidTranslationProject(request.resource.data);
+        allow delete: if isVerifiedOwner(userId);
+
+        match /tasks/{taskId} {
+          allow read: if isVerifiedOwner(userId);
+          allow create, update: if isVerifiedOwner(userId)
+            && taskId.size() <= 128
+            && isValidTranslationTask(request.resource.data);
+          allow delete: if isVerifiedOwner(userId);
+        }
+      }
+    }
+  }
+}

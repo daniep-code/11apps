@@ -1,0 +1,8 @@
+{
+  "name": "Remix ElevenApps",
+  "description": "A central dashboard to access and interact with your other applications in one place using iframes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@layer base {
+  button,
+  [role="button"],
+  select,
+  label,
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="file"],
+  input[type="submit"],
+  input[type="image"],
+  input[type="reset"],
+  a {
+    cursor: pointer;
+  }
+  button:disabled,
+  input:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* Investment Tracker responsive grid table */
+.investments-grid-header {
+  display: grid;
+  grid-template-columns: 28px minmax(180px, 1fr) 115px 115px 85px 105px;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.investments-grid-row {
+  display: grid;
+  grid-template-columns: 28px minmax(180px, 1fr) 115px 115px 85px 105px;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+/* Modern styled select dropdowns with spacious chevron arrow placed comfortably away from the border */
+select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='2.25' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m19.5 8.25-7.5 7.5-7.5-7.5'/%3E%3C/svg%3E") !important;
+  background-position: right 0.85rem center !important;
+  background-repeat: no-repeat !important;
+  background-size: 0.95rem 0.95rem !important;
+  padding-right: 2.5rem !important;
+}
+
+@keyframes pulse-edit-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.12);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0);
+  }
+}
+.animate-pulse-edit {
+  animation: pulse-edit-glow 1.5s ease-in-out infinite;
+}
+
+@keyframes shimmer-effect {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+.progress-bar-complete::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.5) 50%, transparent 100%);
+  animation: shimmer-effect 1.8s ease-in-out 3;
+}

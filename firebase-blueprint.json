@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "UserData": {
+      "title": "User Data",
+      "description": "User specific app state and data",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "User ID matching auth.uid"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update"
+        }
+      },
+      "required": ["userId"]
+    },
+    "TranslationProject": {
+      "title": "Translation Project",
+      "description": "Individual translation project metadata and glossary document",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Project unique identifier"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project title"
+        },
+        "description": {
+          "type": "string",
+          "description": "Project context description"
+        },
+        "dialect": {
+          "type": "string",
+          "description": "Target Spanish dialect (es-ES or es-419)"
+        },
+        "storageVersion": {
+          "type": "number",
+          "description": "Storage schema version (2 stores tasks in subcollection)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update"
+        }
+      },
+      "required": ["id"]
+    },
+    "TranslationTask": {
+      "title": "Translation Task",
+      "description": "Individual translation script/file task stored under a project to stay well under 1MB",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Task unique identifier"
+        },
+        "name": {
+          "type": "string",
+          "description": "Original filename or task name"
+        },
+        "customName": {
+          "type": "string",
+          "description": "Optional custom display name"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation epoch timestamp in ms"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update"
+        }
+      },
+      "required": ["id", "name"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/data/{appId}": {
+      "schema": "UserData",
+      "description": "Persistent cloud storage for user data"
+    },
+    "/users/{userId}/translations/{projectId}": {
+      "schema": "TranslationProject",
+      "description": "Individual translation project metadata documents"
+    },
+    "/users/{userId}/translations/{projectId}/tasks/{taskId}": {
+      "schema": "TranslationTask",
+      "description": "Individual translation task documents inside each project to prevent 1MB document limit errors"
+    }
+  }
+}

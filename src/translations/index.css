@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@layer base {
+  button,
+  [role="button"],
+  select,
+  label,
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="file"],
+  input[type="submit"],
+  input[type="image"],
+  input[type="reset"],
+  a {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
+}
