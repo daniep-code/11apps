@@ -266,6 +266,53 @@ const App: React.FC = () => {
         return true;
     };
 
+    const handleAddJobsBatch = (
+        newEntries: Array<Omit<Job, 'id' | 'date' | 'amount'> & { amount: number }>
+    ): { added: number; totalAmount: number } => {
+        if (!newEntries.length) return { added: 0, totalAmount: 0 };
+
+        const existingIds = new Set(
+            jobs.map(existingJob => existingJob.productionId.trim().toLowerCase())
+        );
+
+        const baseTime = Date.now();
+        const jobsToInsert: Job[] = [];
+
+        newEntries.forEach((entry, index) => {
+            const normalizedId = entry.productionId.trim().toLowerCase();
+            if (!normalizedId || existingIds.has(normalizedId)) {
+                return;
+            }
+            existingIds.add(normalizedId);
+            jobsToInsert.push({
+                ...entry,
+                productionId: entry.productionId.trim(),
+                id: `${baseTime}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+                date: new Date(baseTime - index),
+                amount: entry.amount,
+                productionType: entry.productionType || 'Regular',
+            });
+        });
+
+        if (jobsToInsert.length === 0) {
+            return { added: 0, totalAmount: 0 };
+        }
+
+        const totalAmount = Math.round(
+            jobsToInsert.reduce((sum, item) => sum + item.amount, 0) * 100
+        ) / 100;
+
+        hasUserMutated.current = true;
+        setJobs(prevJobs => [...jobsToInsert, ...prevJobs]);
+        setJobAddedSignal(prev => prev + 1);
+        showToast(
+            'info',
+            `Registered ${jobsToInsert.length} production${jobsToInsert.length === 1 ? '' : 's'} (${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalAmount)}).`
+        );
+
+        return { added: jobsToInsert.length, totalAmount };
+    };
+
     const handleUpdateJob = (updatedJob: Job) => {
         let finalJob = { ...updatedJob };
 
@@ -715,6 +762,7 @@ const App: React.FC = () => {
                             jobs={sortedJobs} 
                             notes={notes}
                             onAddJob={handleAddJob} 
+                            onAddJobsBatch={handleAddJobsBatch}
                             onUpdateJob={handleUpdateJob} 
                             onDeleteJob={handleDeleteJob}
                             onAddNote={handleAddNote}

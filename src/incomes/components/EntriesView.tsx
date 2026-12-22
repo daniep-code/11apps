@@ -7,11 +7,20 @@ import JobsTable from './JobsTable';
 import StatsView from './StatsView';
 import AnimatedNumber from './AnimatedNumber';
 import TimeControl from './TimeControl';
+import PasteHistoryModal from './PasteHistoryModal';
+import {
+  parseHistoryTsv,
+  PasteHistoryParseResult,
+  ParsedTsvProduction,
+} from '../utils/pasteHistoryParser';
 
 interface EntriesViewProps {
   jobs: Job[];
   notes: Note[];
   onAddJob: (job: Omit<Job, 'id' | 'date' | 'amount'> & { amount?: number }) => boolean;
+  onAddJobsBatch: (
+    entries: Array<Omit<Job, 'id' | 'date' | 'amount'> & { amount: number }>
+  ) => { added: number; totalAmount: number };
   onUpdateJob: (job: Job) => void;
   onDeleteJob: (id: string) => void;
   onAddNote: (note: Omit<Note, 'id'>) => void;
@@ -71,6 +80,7 @@ const EntriesView: React.FC<EntriesViewProps> = ({
     jobs, 
     notes,
     onAddJob, 
+    onAddJobsBatch,
     onUpdateJob, 
     onDeleteJob,
     onAddNote,
@@ -92,6 +102,9 @@ const EntriesView: React.FC<EntriesViewProps> = ({
   const formTopRef = useRef<HTMLDivElement>(null);
   
   const [isGoalsModalOpen, setIsGoalsModalOpen] = useState(false);
+  const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
+  const [pasteParseResult, setPasteParseResult] = useState<PasteHistoryParseResult | null>(null);
+  const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [holidayData, setHolidayData] = useState<HolidayData | null>(null);
   const [isLoadingHolidays, setIsLoadingHolidays] = useState(false);
   const [holidayError, setHolidayError] = useState<string | null>(null);
@@ -299,6 +312,61 @@ const EntriesView: React.FC<EntriesViewProps> = ({
     setJobToEdit(null);
   }
 
+  const handlePasteHistoryClick = async () => {
+    setClipboardError(null);
+    setPasteParseResult(null);
+
+    if (!navigator?.clipboard?.readText) {
+      setClipboardError('Automatic clipboard access is not available in this browser. Paste your TSV data below to preview and register it.');
+      setIsPasteModalOpen(true);
+      return;
+    }
+
+    try {
+      const clipboardText = await navigator.clipboard.readText();
+      const parsed = parseHistoryTsv(clipboardText, jobs);
+      setPasteParseResult(parsed);
+      setIsPasteModalOpen(true);
+    } catch {
+      setClipboardError('Clipboard access was blocked by the browser. Paste your TSV data below to preview and register it.');
+      setIsPasteModalOpen(true);
+    }
+  };
+
+  const handleManualTsvParse = (rawTsv: string) => {
+    setClipboardError(null);
+    const parsed = parseHistoryTsv(rawTsv, jobs);
+    setPasteParseResult(parsed);
+  };
+
+  const handleConfirmPasteHistory = (entriesToRegister: ParsedTsvProduction[]) => {
+    if (entriesToRegister.length === 0) {
+      setIsPasteModalOpen(false);
+      return;
+    }
+
+    onAddJobsBatch(
+      entriesToRegister.map((entry) => ({
+        productionId: entry.productionId,
+        amount: entry.amount,
+        category: entry.category,
+        productionType: 'Regular',
+        description: entry.description,
+      }))
+    );
+
+    setCurrentPage(1);
+    setIsPasteModalOpen(false);
+    setPasteParseResult(null);
+    setClipboardError(null);
+  };
+
+  const handleClosePasteModal = () => {
+    setIsPasteModalOpen(false);
+    setPasteParseResult(null);
+    setClipboardError(null);
+  };
+
   const handleGoalsSave = () => {
     onMonthlyGoalsChange(modalGoals);
     if (city !== modalCity) {
@@ -339,6 +407,7 @@ const EntriesView: React.FC<EntriesViewProps> = ({
           onSubmit={handleFormSubmit} 
           jobToEdit={jobToEdit} 
           onCancelEdit={handleCancelEdit}
+          onPasteHistory={handlePasteHistoryClick}
         />
       </div>
 
@@ -592,6 +661,15 @@ const EntriesView: React.FC<EntriesViewProps> = ({
             </div>
         </div>
       )}
+
+      <PasteHistoryModal
+        isOpen={isPasteModalOpen}
+        parseResult={pasteParseResult}
+        clipboardError={clipboardError}
+        onClose={handleClosePasteModal}
+        onConfirm={handleConfirmPasteHistory}
+        onManualParse={handleManualTsvParse}
+      />
     </div>
   );
 };

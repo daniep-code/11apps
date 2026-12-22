@@ -209,6 +209,7 @@ export interface GeneratedCall {
   callNumber: number;
   personName: string;
   estimatedDuration: string;
+  targetDurationSeconds?: number;
   language?: string;
   lines: CallLine[];
 }

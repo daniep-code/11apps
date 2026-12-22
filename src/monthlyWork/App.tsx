@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import {
   FileText,
@@ -14,6 +14,8 @@ import {
   CheckCircle2,
   X,
   RotateCcw,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import {
   DEFAULT_CALL_LANGUAGE,
@@ -33,6 +35,16 @@ import {
   getCallHeading,
   getSpeakerPrefix,
 } from './lib/googleDocs';
+import {
+  formatDurationSeconds,
+  parseDurationToSeconds,
+  pickSingleRandomDuration,
+  planRandomCallDurations,
+} from './lib/durationPlanner';
+import {
+  pickSingleRandomName,
+  planRandomCallNames,
+} from './lib/namePlanner';
 import { authFetch } from '../lib/authFetch';
 
 const DRAFT_STORAGE_KEY = 'monthlyWork_draft_v1';
@@ -88,6 +100,42 @@ export default function MonthlyWorkApp() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
+  // Preview scroll state for floating top/bottom button
+  const previewScrollRef = useRef<HTMLElement | null>(null);
+  const [scrollState, setScrollState] = useState({
+    canScroll: false,
+    isAtTop: true,
+    isAtBottom: false,
+  });
+
+  const updateScrollState = useCallback(() => {
+    const el = previewScrollRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    const canScroll = maxScroll > 48;
+    const isAtTop = el.scrollTop <= 24;
+    const isAtBottom = maxScroll - el.scrollTop <= 24;
+    setScrollState((prev) =>
+      prev.canScroll === canScroll && prev.isAtTop === isAtTop && prev.isAtBottom === isAtBottom
+        ? prev
+        : { canScroll, isAtTop, isAtBottom }
+    );
+  }, []);
+
+  const handleScrollToTop = () => {
+    const el = previewScrollRef.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    updateScrollState();
+  };
+
+  const handleScrollToBottom = () => {
+    const el = previewScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    updateScrollState();
+  };
+
   useEffect(() => {
     try {
       localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
@@ -110,11 +158,28 @@ export default function MonthlyWorkApp() {
     setDraft(prev => ({ ...prev, [key]: value }));
   };
 
+  const getExistingCallDurationSeconds = (calls: GeneratedCall[]): number[] => {
+    const result: number[] = [];
+    for (const c of calls) {
+      if (typeof c.targetDurationSeconds === 'number' && Number.isFinite(c.targetDurationSeconds)) {
+        result.push(c.targetDurationSeconds);
+        continue;
+      }
+      const parsed = parseDurationToSeconds(c.estimatedDuration);
+      if (parsed !== null) {
+        result.push(parsed);
+      }
+    }
+    return result;
+  };
+
   const fetchBatchCalls = async (params: {
     startNumber: number;
     batchCount: number;
     totalCalls: number;
     existingPersonNames: string[];
+    targetDurationSeconds?: number;
+    targetPersonName?: string;
     signal?: AbortSignal;
   }): Promise<GeneratedCall[]> => {
     const { minMinutes, maxMinutes } = getActiveDurationBounds();
@@ -135,6 +200,8 @@ export default function MonthlyWorkApp() {
         totalCalls: params.totalCalls,
         minMinutes,
         maxMinutes,
+        targetDurationSeconds: params.targetDurationSeconds,
+        targetPersonName: params.targetPersonName,
         firstSpeaker: draft.firstSpeaker,
         existingPersonNames: params.existingPersonNames,
       }),
@@ -152,8 +219,19 @@ export default function MonthlyWorkApp() {
     return data.calls.map((c: any, idx: number) => ({
       id: uuidv4(),
       callNumber: params.startNumber + idx,
-      personName: String(c.personName || `${langOption.defaultPersonLabel} ${params.startNumber + idx}`).trim(),
-      estimatedDuration: String(c.estimatedDuration || `${minMinutes}-${maxMinutes} min`),
+      personName: String(
+        c.personName || params.targetPersonName || `${langOption.defaultPersonLabel} ${params.startNumber + idx}`
+      ).trim(),
+      estimatedDuration: String(
+        c.estimatedDuration ||
+          (params.targetDurationSeconds
+            ? formatDurationSeconds(params.targetDurationSeconds)
+            : `${minMinutes}-${maxMinutes} min`)
+      ),
+      targetDurationSeconds:
+        typeof c.targetDurationSeconds === 'number'
+          ? c.targetDurationSeconds
+          : params.targetDurationSeconds,
       language: langOption.code,
       lines: (Array.isArray(c.lines) ? c.lines : []).map((l: any) => ({
         id: uuidv4(),
@@ -178,6 +256,9 @@ export default function MonthlyWorkApp() {
     abortControllerRef.current = controller;
 
     const total = Math.max(1, Math.min(20, Number(draft.callCount) || 1));
+    const { minMinutes, maxMinutes } = getActiveDurationBounds();
+    const plannedDurations = planRandomCallDurations(total, minMinutes, maxMinutes);
+    const plannedNames = planRandomCallNames(total, draft.language);
     // Generate 1 call per request with gemini-3.1-flash-lite for fast progressive rendering and zero truncation
     const batchSize = 1;
 
@@ -197,6 +278,8 @@ export default function MonthlyWorkApp() {
           batchCount: countNow,
           totalCalls: total,
           existingPersonNames: accumulatedCalls.map(c => c.personName),
+          targetDurationSeconds: plannedDurations[generated],
+          targetPersonName: plannedNames[generated],
           signal: controller.signal,
         });
 
@@ -230,12 +313,20 @@ export default function MonthlyWorkApp() {
     setErrorMessage(null);
     setRegeneratingCallId(callId);
     try {
+      const { minMinutes, maxMinutes } = getActiveDurationBounds();
+      const allNames = draft.calls.map(c => c.personName);
       const otherNames = draft.calls.filter(c => c.id !== callId).map(c => c.personName);
+      const existingDurations = getExistingCallDurationSeconds(draft.calls);
+      const targetDurationSeconds = pickSingleRandomDuration(minMinutes, maxMinutes, existingDurations);
+      const targetPersonName = pickSingleRandomName(idx, allNames, draft.language);
+
       const [newCall] = await fetchBatchCalls({
         startNumber: idx + 1,
         batchCount: 1,
         totalCalls: draft.calls.length,
         existingPersonNames: otherNames,
+        targetDurationSeconds,
+        targetPersonName,
       });
       if (newCall) {
         setDraft(prev => ({
@@ -268,6 +359,18 @@ export default function MonthlyWorkApp() {
     const accumulatedCalls: GeneratedCall[] = [...draft.calls];
     const startFrom = accumulatedCalls.length;
     const targetTotal = startFrom + countToAdd;
+    const { minMinutes, maxMinutes } = getActiveDurationBounds();
+    const plannedDurations = planRandomCallDurations(
+      countToAdd,
+      minMinutes,
+      maxMinutes,
+      getExistingCallDurationSeconds(accumulatedCalls)
+    );
+    const plannedNames = planRandomCallNames(
+      countToAdd,
+      draft.language,
+      accumulatedCalls.map(c => c.personName)
+    );
 
     try {
       for (let i = 0; i < countToAdd; i++) {
@@ -280,6 +383,8 @@ export default function MonthlyWorkApp() {
           batchCount: 1,
           totalCalls: targetTotal,
           existingPersonNames: accumulatedCalls.map(c => c.personName),
+          targetDurationSeconds: plannedDurations[i],
+          targetPersonName: plannedNames[i],
           signal: controller.signal,
         });
 
@@ -417,6 +522,16 @@ export default function MonthlyWorkApp() {
   const canExport = draft.calls.length > 0 && !isGenerating;
   const activeBounds = getActiveDurationBounds();
   const activeLanguage = getCallLanguageOption(draft.language);
+
+  useEffect(() => {
+    updateScrollState();
+    const raf = requestAnimationFrame(updateScrollState);
+    window.addEventListener('resize', updateScrollState);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateScrollState);
+    };
+  }, [draft.calls.length, totalLines, editingCallId, isGenerating, updateScrollState]);
 
   return (
     <div className="h-screen w-full flex flex-col bg-neutral-50 text-neutral-900 overflow-hidden">
@@ -658,6 +773,10 @@ export default function MonthlyWorkApp() {
                     </div>
                   </div>
                 )}
+
+                <p className="text-[11px] text-neutral-500 mt-1.5">
+                  Each call is assigned a distinct random duration within this range.
+                </p>
               </div>
 
               {/* First speaker selector */}
@@ -728,7 +847,12 @@ export default function MonthlyWorkApp() {
         </aside>
 
         {/* Right Panel: Live Document Preview */}
-        <section className="flex-1 flex flex-col min-w-0 overflow-y-auto bg-neutral-100/70">
+        <div className="relative flex-1 flex flex-col min-w-0 min-h-0">
+          <section
+            ref={previewScrollRef}
+            onScroll={updateScrollState}
+            className="flex-1 flex flex-col min-w-0 overflow-y-auto bg-neutral-100/70"
+          >
           <div className="max-w-4xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-5">
             {/* Error Banner */}
             {errorMessage && (
@@ -1055,7 +1179,39 @@ export default function MonthlyWorkApp() {
               )}
             </article>
           </div>
-        </section>
+          </section>
+
+          {/* Floating Scroll Top / Bottom Control */}
+          {scrollState.canScroll && (
+            <div
+              className="absolute bottom-6 right-6 z-30 flex flex-col bg-white/95 backdrop-blur-xs border border-neutral-200 rounded-xl shadow-lg overflow-hidden"
+              role="group"
+              aria-label="Document scroll navigation"
+            >
+              <button
+                type="button"
+                onClick={handleScrollToTop}
+                disabled={scrollState.isAtTop}
+                className="p-2.5 text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 transition-colors disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer"
+                title="Scroll to top"
+                aria-label="Scroll to top"
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+              <div className="h-px bg-neutral-200" />
+              <button
+                type="button"
+                onClick={handleScrollToBottom}
+                disabled={scrollState.isAtBottom}
+                className="p-2.5 text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 transition-colors disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer"
+                title="Scroll to bottom"
+                aria-label="Scroll to bottom"
+              >
+                <ArrowDown className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Confirmation Modal: Reset Document */}

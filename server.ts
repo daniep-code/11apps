@@ -7,6 +7,14 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  buildDurationPromptBudget,
+  estimateCallDurationSeconds,
+  formatDurationSeconds,
+  normalizeDurationBoundsSeconds,
+  planRandomCallDurations,
+} from './src/monthlyWork/lib/durationPlanner.ts';
+import { planRandomCallNames } from './src/monthlyWork/lib/namePlanner.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -869,6 +877,10 @@ app.post('/api/monthly-work/generate-calls', requireFirebaseAuth, async (req: Au
       totalCalls = 1,
       minMinutes = 2,
       maxMinutes = 4,
+      targetDurationSeconds,
+      targetDurationsSeconds,
+      targetPersonName,
+      targetPersonNames,
       firstSpeaker = 'agent',
       existingPersonNames = [],
     } = req.body;
@@ -898,9 +910,88 @@ app.post('/api/monthly-work/generate-calls', requireFirebaseAuth, async (req: Au
     const safeLanguageDirective = String(languageDirective || '').trim().slice(0, 400) ||
       `Write the entire conversation and choose realistic culturally appropriate person names in ${safeLanguageLabel}.`;
 
-    // Estimate realistic number of dialogue turns for spoken phone calls (~140 words/min, ~15-22 words/turn)
-    const minTurns = Math.max(4, Math.round(safeMin * 6));
-    const maxTurns = Math.max(minTurns + 2, Math.round(safeMax * 8));
+    // Resolve distinct randomized target duration(s) strictly within [safeMin, safeMax]
+    const { minSeconds: safeMinSec, maxSeconds: safeMaxSec } = normalizeDurationBoundsSeconds(safeMin, safeMax);
+    const clampTargetSec = (val: unknown): number | null => {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      return Math.max(safeMinSec, Math.min(safeMaxSec, Math.round(n)));
+    };
+
+    let perCallTargetsSec: number[];
+    if (Array.isArray(targetDurationsSeconds) && targetDurationsSeconds.length >= safeCount) {
+      const parsedTargets = targetDurationsSeconds.slice(0, safeCount).map(clampTargetSec);
+      if (parsedTargets.every((v): v is number => v !== null)) {
+        perCallTargetsSec = parsedTargets;
+      } else {
+        perCallTargetsSec = planRandomCallDurations(safeCount, safeMin, safeMax);
+      }
+    } else if (safeCount === 1 && clampTargetSec(targetDurationSeconds) !== null) {
+      perCallTargetsSec = [clampTargetSec(targetDurationSeconds)!];
+    } else {
+      perCallTargetsSec = planRandomCallDurations(safeCount, safeMin, safeMax);
+    }
+
+    // Resolve assigned randomized caller name(s) respecting no-repeat-before-#15 and >= 5 calls gap
+    const sanitizeAssignedName = (val: unknown): string | null => {
+      if (typeof val !== 'string') return null;
+      const cleaned = val.replace(/[:\-]+$/g, '').trim().slice(0, 60);
+      return cleaned.length > 0 ? cleaned : null;
+    };
+
+    const existingNamesList = Array.isArray(existingPersonNames)
+      ? existingPersonNames.map((n: unknown) => String(n || '').trim()).filter(Boolean)
+      : [];
+
+    let perCallPersonNames: string[];
+    if (Array.isArray(targetPersonNames) && targetPersonNames.length >= safeCount) {
+      const parsedNames = targetPersonNames.slice(0, safeCount).map(sanitizeAssignedName);
+      if (parsedNames.every((v): v is string => v !== null)) {
+        perCallPersonNames = parsedNames;
+      } else {
+        perCallPersonNames = planRandomCallNames(safeCount, safeLanguage, existingNamesList);
+      }
+    } else if (safeCount === 1 && sanitizeAssignedName(targetPersonName) !== null) {
+      perCallPersonNames = [sanitizeAssignedName(targetPersonName)!];
+    } else {
+      perCallPersonNames = planRandomCallNames(safeCount, safeLanguage, existingNamesList);
+    }
+
+    const perCallBudgets = perCallTargetsSec.map((sec) => buildDurationPromptBudget(sec, safeLanguage));
+
+    const durationRuleText =
+      safeCount === 1
+        ? `This specific call MUST have a spoken duration of approximately ${perCallBudgets[0].formattedTarget} (randomly selected inside the ${safeMin}–${safeMax} min range). Write strictly between ${perCallBudgets[0].minUnits} and ${perCallBudgets[0].maxUnits} total spoken ${perCallBudgets[0].unitLabel} across ${perCallBudgets[0].minTurns} to ${perCallBudgets[0].maxTurns} dialogue turns. Do NOT default to a generic midpoint length: if ${perCallBudgets[0].formattedTarget} is near the shorter end of the range, keep the conversation brisk and focused; if it is near the longer end, develop the dialogue with natural clarifying questions, verifications, and details so the actual transcript length genuinely matches ${perCallBudgets[0].formattedTarget}.`
+        : `Each call MUST have a DISTINCT spoken duration matching its exact assigned target inside ${safeMin}–${safeMax} min:\n${perCallBudgets
+            .map(
+              (b, idx) =>
+                `   - Call ${safeStart + idx}: target ${b.formattedTarget} (${b.minUnits}–${b.maxUnits} total spoken ${b.unitLabel}, ${b.minTurns}–${b.maxTurns} dialogue turns)`
+            )
+            .join('\n')}`;
+
+    const durationUserDirective =
+      safeCount === 1
+        ? `Assigned target duration for Call ${safeStart}: ${perCallBudgets[0].formattedTarget} (write ${perCallBudgets[0].minUnits}–${perCallBudgets[0].maxUnits} total ${perCallBudgets[0].unitLabel} in ${perCallBudgets[0].minTurns}–${perCallBudgets[0].maxTurns} spoken turns).`
+        : `Assigned distinct target durations:\n${perCallBudgets
+            .map(
+              (b, idx) =>
+                `- Call ${safeStart + idx}: ${b.formattedTarget} (${b.minUnits}–${b.maxUnits} ${b.unitLabel}, ${b.minTurns}–${b.maxTurns} turns)`
+            )
+            .join('\n')}`;
+
+    const personNameRuleText =
+      safeCount === 1
+        ? `The caller/person's first name for Call ${safeStart} MUST be strictly "${perCallPersonNames[0]}" (NO trailing colon). Set "personName" to "${perCallPersonNames[0]}" and use "${perCallPersonNames[0]}" consistently if the name is spoken during the dialogue. Do NOT replace it with any other name.`
+        : `Use these exact assigned first names for each call (set "personName" accordingly and use the same name inside the dialogue if mentioned):\n${perCallPersonNames
+            .map((name, idx) => `   - Call ${safeStart + idx}: "${name}"`)
+            .join('\n')}`;
+
+    const personNameUserDirective =
+      safeCount === 1
+        ? `Assigned caller/person name for Call ${safeStart}: ${perCallPersonNames[0]}`
+        : `Assigned caller/person names:\n${perCallPersonNames
+            .map((name, idx) => `- Call ${safeStart + idx}: ${name}`)
+            .join('\n')}`;
 
     const firstSpeakerInstruction =
       firstSpeaker === 'agent'
@@ -909,18 +1000,14 @@ app.post('/api/monthly-work/generate-calls', requireFirebaseAuth, async (req: Au
         ? 'In EVERY call in this batch, the first speaker (line 1) MUST be the person (speakerRole: "person").'
         : 'Alternate who speaks first across calls (odd-numbered calls start with "agent", even-numbered calls start with "person").';
 
-    const usedNamesNote = Array.isArray(existingPersonNames) && existingPersonNames.length > 0
-      ? `Person names already used in previous calls (DO NOT repeat them, use different names): ${existingPersonNames.slice(0, 50).join(', ')}.`
-      : 'Use realistic, distinct first names appropriate for the target language and region in every call.';
-
     const systemInstruction = `You are an expert scriptwriter specializing in realistic phone conversations between a human caller/person and an AI voice agent.
 Your goal is to generate natural, believable, and varied call transcripts ready for a professional work document.
 
 Strict formatting and content rules:
 1. TARGET LANGUAGE (MANDATORY): Write 100% of the dialogue in ${safeLanguageLabel} (${safeLanguage}), even if the user prompt or document metadata is written in a different language. ${safeLanguageDirective}
 2. Generate exactly ${safeCount} call(s), numbered from ${safeStart} to ${safeStart + safeCount - 1} (out of ${totalCalls} total).
-3. Each call must have a realistic first name for the person ("personName", first name or short name only, e.g., "Laura", "Carlos", "Emily", with NO trailing colon). ${usedNamesNote}
-4. Each call must reflect a duration within ${safeMin} to ${safeMax} minutes (approximately ${minTurns} to ${maxTurns} dialogue turns total, with natural spoken telephone phrasing).
+3. ASSIGNED PERSON NAME (MANDATORY): ${personNameRuleText}
+4. TARGET DURATION & LENGTH (STRICT): ${durationRuleText}
 5. ${firstSpeakerInstruction}
 6. Each entry in "lines" represents one spoken turn by a single speaker:
    - "speakerRole": must be strictly "agent" (for the AI agent) or "person" (for the person).
@@ -931,6 +1018,8 @@ Strict formatting and content rules:
       documentTitle ? `Document title: ${String(documentTitle).slice(0, 300)}` : '',
       documentDescription ? `Document description: ${String(documentDescription).slice(0, 2000)}` : '',
       `Required transcript language: ${safeLanguageLabel} (${safeLanguage})`,
+      personNameUserDirective,
+      durationUserDirective,
       `Call instructions: ${userPrompt.trim().slice(0, 4000)}`,
       `Generate ${safeCount} call(s) now (Call ${safeStart}${safeCount > 1 ? ` through Call ${safeStart + safeCount - 1}` : ''}) strictly in ${safeLanguageLabel}.`
     ].filter(Boolean).join('\n\n');
@@ -1008,12 +1097,13 @@ Strict formatting and content rules:
           throw new Error('The model did not return valid call transcripts.');
         }
 
-        // Normalize and enforce exact speaker constraints & clean prefixes
+        // Normalize and enforce exact speaker constraints, assigned person name, & clean prefixes
         const normalized = parsed.slice(0, safeCount).map((call: any, idx: number) => {
           const callNum = safeStart + idx;
-          const rawPersonName = String(call?.personName || `Person ${callNum}`)
+          const modelPersonName = String(call?.personName || '')
             .replace(/[:\-]+$/g, '')
-            .trim() || `Person ${callNum}`;
+            .trim();
+          const finalPersonName = perCallPersonNames[idx] || modelPersonName || `Person ${callNum}`;
 
           const rawLines = Array.isArray(call?.lines) ? call.lines : [];
           const cleanedLines = rawLines
@@ -1028,8 +1118,14 @@ Strict formatting and content rules:
               // Strip accidental duplicated speaker prefixes in any language
               cleanText = cleanText
                 .replace(/^(agente|agent)\s*:\s*/i, '')
-                .replace(new RegExp(`^${rawPersonName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*`, 'i'), '')
-                .trim();
+                .replace(new RegExp(`^${finalPersonName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*`, 'i'), '');
+              if (modelPersonName && modelPersonName.toLowerCase() !== finalPersonName.toLowerCase()) {
+                cleanText = cleanText.replace(
+                  new RegExp(`^${modelPersonName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*`, 'i'),
+                  ''
+                );
+              }
+              cleanText = cleanText.trim();
 
               return { speakerRole, text: cleanText };
             })
@@ -1049,10 +1145,14 @@ Strict formatting and content rules:
             }
           }
 
+          const targetSec = perCallTargetsSec[idx] ?? perCallTargetsSec[0];
+          const computedDurationSec = estimateCallDurationSeconds(cleanedLines, safeLanguage);
+
           return {
             callNumber: callNum,
-            personName: rawPersonName,
-            estimatedDuration: String(call?.estimatedDuration || `${safeMin}-${safeMax} min`),
+            personName: finalPersonName,
+            estimatedDuration: formatDurationSeconds(computedDurationSec),
+            targetDurationSeconds: targetSec,
             language: safeLanguage,
             lines: cleanedLines,
           };
