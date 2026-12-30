@@ -109,13 +109,16 @@ const TranscriptsReviewsModal: React.FC = () => {
       {/* Floating Action Button */}
       <button
         onClick={() => setIsOpen(true)}
-        className={`fixed bottom-6 right-6 w-14 h-14 rounded-full shadow-lg shadow-indigo-500/25 flex items-center justify-center transition-all duration-300 hover:scale-105 shrink-0 bg-indigo-600 text-white hover:bg-indigo-700 z-40 cursor-pointer ${
+        className={`group fixed bottom-6 right-6 w-14 h-14 rounded-full shadow-lg shadow-indigo-500/25 flex items-center justify-center transition-all duration-300 hover:scale-105 shrink-0 bg-indigo-600 text-white hover:bg-indigo-700 z-40 cursor-pointer ${
           isOpen ? 'scale-0 opacity-0 pointer-events-none' : 'scale-100 opacity-100'
         }`}
-        aria-label="Abrir Transcripts Reviews"
-        title="Transcripts Reviews"
+        aria-label="Transcript review"
+        title="Transcript review"
       >
         <SquarePen className="w-6 h-6" />
+        <span className="pointer-events-none absolute right-16 whitespace-nowrap px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-xs font-medium shadow-md opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200">
+          Transcript review
+        </span>
       </button>
 
       {/* Modal Dialog */}

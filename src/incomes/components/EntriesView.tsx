@@ -1,5 +1,6 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { ClipboardPaste } from 'lucide-react';
 import { Job, HolidayData, MonthlyGoals, Note } from '../types';
 import { fetchHolidayData as fetchHolidaysAndZone } from '../services/geminiService';
 import JobForm from './JobForm';
@@ -407,7 +408,6 @@ const EntriesView: React.FC<EntriesViewProps> = ({
           onSubmit={handleFormSubmit} 
           jobToEdit={jobToEdit} 
           onCancelEdit={handleCancelEdit}
-          onPasteHistory={handlePasteHistoryClick}
         />
       </div>
 
@@ -661,6 +661,25 @@ const EntriesView: React.FC<EntriesViewProps> = ({
             </div>
         </div>
       )}
+
+      {/* Floating Paste History Button (positioned above Transcripts Reviews FAB) */}
+      <button
+        type="button"
+        onClick={(e) => {
+          handlePasteHistoryClick();
+          e.currentTarget.blur();
+        }}
+        className={`group fixed bottom-24 right-6 w-14 h-14 rounded-full shadow-lg shadow-emerald-500/25 flex items-center justify-center transition-all duration-300 hover:scale-105 shrink-0 bg-emerald-600 text-white hover:bg-emerald-700 z-40 cursor-pointer ${
+          isPasteModalOpen ? 'scale-0 opacity-0 pointer-events-none' : 'scale-100 opacity-100'
+        }`}
+        aria-label="Paste history"
+        title="Paste history"
+      >
+        <ClipboardPaste className="w-6 h-6" />
+        <span className="pointer-events-none absolute right-16 whitespace-nowrap px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-xs font-medium shadow-md opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200">
+          Paste history
+        </span>
+      </button>
 
       <PasteHistoryModal
         isOpen={isPasteModalOpen}
